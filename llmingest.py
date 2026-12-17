@@ -213,8 +213,8 @@ def main():
   parser.add_argument(
       "source", help="Git repository URL or local path to ingest.")
   parser.add_argument(
-      "-o", "--output", default="digest.md",
-      help="Output markdown file (default: digest.md)"
+      "-o", "--output", default=None,
+      help="Output markdown file (default: ~/Downloads/digest-<name>.md)"
   )
   parser.add_argument(
       "--no-tree", action="store_true",
@@ -227,13 +227,21 @@ def main():
   args = parser.parse_args()
 
   try:
-    digest = ingest(args.source)
+    digest = ingest(args.source, verbose=args.verbose)
     if args.no_tree:
       digest = "\n".join(digest.split("\n\n", 1)[1:])
 
-    with open(args.output, "w", encoding="utf-8") as f:
+    if args.output:
+      output_path = Path(args.output).expanduser()
+    else:
+      is_url = args.source.startswith("http") or args.source.startswith("git@")
+      target_name = Path(args.source).stem if is_url else Path(args.source).resolve().name
+      output_path = Path.home() / "Downloads" / f"digest-{target_name}.md"
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(output_path, "w", encoding="utf-8") as f:
       f.write(digest)
-    print(f"\nDigest successfully saved to {args.output}")
+    print(f"\nDigest successfully saved to {output_path}")
 
     # Count tokens of the final output
     token_count = _count_tokens(digest)

@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "llmingest"
+version = "1.0.0"
+description = "Ingest Git repositories into LLM-ready Markdown"
+dependencies = [
+    "GitPython",
+    "pathspec",
+    "tiktoken",
+]
+
+[project.scripts]
+llmingest = "llmingest:main"
+
+[tool.setuptools]
+py-modules = ["llmingest"]
