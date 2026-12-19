@@ -31,57 +31,44 @@ python3 llmingest.py . -o context.md
 
 ## Installation & Setup
 
-Follow these steps to install LLMIngest as a global command.
-
-### 1. Clone the Repository
+### Using `pipx` (Recommended)
 
 ```sh
-mkdir -p ~/tools
 git clone https://github.com/rakshitx1/llmingest.git ~/tools/llmingest
-```
-
-### 2. Install Dependencies
-
-```sh
 cd ~/tools/llmingest
-pip3 install -r requirements.txt
+pipx install .
 ```
 
-### 3. Make the Script Executable
-
+For active development (editable mode, so local changes apply immediately without reinstalling):
 ```sh
-chmod +x llmingest.py
-```
-The script uses `#!/usr/bin/env python3` so it runs with your default Python environment.
-
-### 4. (Optional) Rename for Convenience
-
-To run the command as `llmingest` instead of `llmingest.py`, rename the file:
-```sh
-mv llmingest.py llmingest
+pipx install -e . --force
 ```
 
-### 5. Add to Your PATH
+### Manual Setup
 
-*   **Bash (Linux / older macOS):**
-    ```sh
-    echo 'export PATH="$HOME/tools/llmingest:$PATH"' >> ~/.bashrc
-    ```
+1. **Clone the repository and install dependencies:**
+   ```sh
+   mkdir -p ~/tools
+   git clone https://github.com/rakshitx1/llmingest.git ~/tools/llmingest
+   cd ~/tools/llmingest
+   pip3 install -r requirements.txt
+   ```
 
-*   **Zsh (default on modern macOS):**
-    ```sh
-    echo 'export PATH="$HOME/tools/llmingest:$PATH"' >> ~/.zshrc
-    ```
+2. **Make the script executable and optionally rename it:**
+   ```sh
+   chmod +x llmingest.py
+   mv llmingest.py llmingest
+   ```
 
-### 6. Reload Your Shell
+3. **Add to your PATH** (`~/.bashrc` or `~/.zshrc`):
+   ```sh
+   export PATH="$HOME/tools/llmingest:$PATH"
+   ```
 
-```sh
-# Zsh
-source ~/.zshrc
-
-# Bash
-source ~/.bashrc
-```
+4. **Reload your shell:**
+   ```sh
+   source ~/.zshrc  # or source ~/.bashrc
+   ```
 
 You can now run `llmingest` from any directory.
 
@@ -115,6 +102,11 @@ llmingest <source> [options]
     llmingest . --no-tree
     ```
 
+*   **Ignore specific paths (lists them in the tree without their contents):**
+    ```sh
+    llmingest . -I tests -I docs/generated
+    ```
+
 ---
 
 ### Command-line Options
@@ -123,6 +115,7 @@ llmingest <source> [options]
 | --------------- | ------------------------------------------- |
 | `source`        | (Required) Git repository URL or local path |
 | `-o, --output`  | Output file name (default: `digest.md`)     |
+| `-I, --ignore`  | Path to ignore (lists in tree, skips contents; repeatable) |
 | `--no-tree`     | Skip printing the directory tree            |
 | `-v, --verbose` | Enable verbose logging                      |
 | `-h, --help`    | Show help message                           |

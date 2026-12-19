@@ -32,6 +32,38 @@ SEPARATOR = "=" * 50
 # --- Helpers ---
 
 
+BINARY_EXTENSIONS = {
+    # Images
+    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp", ".tiff", ".tif",
+    ".heic", ".avif", ".psd", ".raw",
+    # Audio
+    ".mp3", ".wav", ".flac", ".ogg", ".aac", ".m4a", ".wma", ".opus",
+    # Video
+    ".mp4", ".mkv", ".avi", ".mov", ".wmv", ".flv", ".webm", ".m4v", ".mpeg", ".mpg",
+    # Archives & compressed
+    ".zip", ".tar", ".gz", ".bz2", ".xz", ".7z", ".rar", ".zst", ".tgz",
+    # Executables, libraries & bytecode
+    ".exe", ".dll", ".so", ".dylib", ".bin", ".pyc", ".pyo", ".class", ".o", ".a", ".wasm",
+    # Documents & fonts
+    ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+    ".woff", ".woff2", ".ttf", ".otf", ".eot",
+    # Data & databases
+    ".db", ".sqlite", ".sqlite3", ".pkl", ".pickle", ".npy", ".npz", ".parquet", ".h5", ".hdf5",
+}
+
+
+def _is_binary_file(file_path: Path) -> bool:
+  """Returns True if the file is a known binary/media type or contains null bytes."""
+  if file_path.suffix.lower() in BINARY_EXTENSIONS:
+    return True
+  try:
+    with file_path.open("rb") as f:
+      chunk = f.read(8192)
+    return b"\x00" in chunk
+  except OSError:
+    return True
+
+
 def _get_language_identifier(file_path: Path) -> str:
   """Gets the Markdown language identifier for a file."""
   if file_path.name in LANGUAGE_MAP:
@@ -42,6 +74,10 @@ def _get_language_identifier(file_path: Path) -> str:
 
 def _format_file_content(file_path: Path, root_path: Path, verbose: bool = False) -> Optional[str]:
   """Reads a file and formats it with a header and fenced code block."""
+  if _is_binary_file(file_path):
+    if verbose:
+      print(f"Skipping binary or unreadable file: {file_path}")
+    return None
   try:
     content = file_path.read_text(encoding="utf-8")
     lang = _get_language_identifier(file_path)
@@ -76,7 +112,43 @@ def _load_gitignore_patterns(root_path: Path) -> Optional[pathspec.PathSpec]:
   return None
 
 
-def _build_ascii_tree(root_path: Path, spec: Optional[pathspec.PathSpec], display_root: str) -> str:
+def _normalize_ignore_paths(root_path: Path, ignore_paths: Optional[List[str]]) -> set[str]:
+  """Normalizes ignore paths to POSIX strings relative to root_path."""
+  normalized: set[str] = set()
+  if not ignore_paths:
+    return normalized
+
+  for raw_path in ignore_paths:
+    p = Path(raw_path)
+    if p.is_absolute():
+      try:
+        normalized.add(p.resolve().relative_to(root_path).as_posix())
+        continue
+      except ValueError:
+        pass
+    else:
+      # Check if path is relative to CWD and inside root_path
+      cwd_resolved = p.resolve()
+      try:
+        normalized.add(cwd_resolved.relative_to(root_path).as_posix())
+        continue
+      except ValueError:
+        pass
+
+    # Fallback: treat as relative to root_path
+    cleaned = raw_path.strip("/")
+    if cleaned:
+      normalized.add(cleaned)
+
+  return normalized
+
+
+def _build_ascii_tree(
+    root_path: Path,
+    spec: Optional[pathspec.PathSpec],
+    display_root: str,
+    ignore_paths: Optional[set[str]] = None,
+) -> str:
   """Builds a plain ASCII tree like the `tree` command."""
   lines: List[str] = []
 
@@ -108,8 +180,9 @@ def _build_ascii_tree(root_path: Path, spec: Optional[pathspec.PathSpec], displa
     for i, entry in enumerate(filtered):
       connector = "└── " if i == len(filtered) - 1 else "├── "
       path: Path = dir_path / entry
+      rel_path_str = path.relative_to(root_path).as_posix()
       lines.append(f"{prefix}{connector}{entry}")
-      if path.is_dir():
+      if path.is_dir() and not (ignore_paths and rel_path_str in ignore_paths):
         extension = "    " if i == len(filtered) - 1 else "│   "
         walk(path, prefix + extension)
 
@@ -118,20 +191,39 @@ def _build_ascii_tree(root_path: Path, spec: Optional[pathspec.PathSpec], displa
   return "\n".join(lines)
 
 
-def _process_directory(root_path: Path, display_root: str, verbose: bool = False) -> Tuple[str, str]:
+def _process_directory(
+    root_path: Path,
+    display_root: str,
+    verbose: bool = False,
+    ignore_paths: Optional[List[str]] = None,
+) -> Tuple[str, str]:
   """Walks a directory, generates a file tree, and formats file contents."""
   spec = _load_gitignore_patterns(root_path)
-  tree_str = _build_ascii_tree(root_path, spec, display_root)
+  normalized_ignores = _normalize_ignore_paths(root_path, ignore_paths)
+  tree_str = _build_ascii_tree(root_path, spec, display_root, normalized_ignores)
 
   content_blocks: List[str] = []
-  for dirpath, _, filenames in os.walk(root_path):
+  for dirpath, dirnames, filenames in os.walk(root_path):
     if ".git" in dirpath.split(os.sep):
       continue
 
     current_path = Path(dirpath)
+    rel_dir = current_path.relative_to(root_path).as_posix()
+    if rel_dir in normalized_ignores:
+      dirnames[:] = []
+      continue
+
+    # Prune ignored subdirectories so os.walk doesn't descend into them
+    dirnames[:] = [
+        d for d in dirnames
+        if (current_path / d).relative_to(root_path).as_posix() not in normalized_ignores
+    ]
+
     for filename in filenames:
       file_path = current_path / filename
       rel_path = file_path.relative_to(root_path)
+      if rel_path.as_posix() in normalized_ignores:
+        continue
       if spec and spec.match_file(str(rel_path)):
         continue
       formatted_content = _format_file_content(file_path, root_path, verbose)
@@ -173,7 +265,7 @@ def _count_tokens(text: str) -> int:
   return num_tokens
 
 
-def ingest(source: str, verbose: bool = False) -> str:
+def ingest(source: str, verbose: bool = False, ignore_paths: Optional[List[str]] = None) -> str:
   """Ingests a Git repository from a URL or local path into a single Markdown string."""
   is_url = source.startswith("http") or source.startswith("git@")
 
@@ -185,7 +277,7 @@ def ingest(source: str, verbose: bool = False) -> str:
       repo_path = Path(temp_dir)
       # For URLs, the repo name is the last part of the URL, without .git
       repo_name = Path(source).stem
-      tree, content = _process_directory(repo_path, repo_name, verbose)
+      tree, content = _process_directory(repo_path, repo_name, verbose, ignore_paths)
     finally:
       shutil.rmtree(temp_dir)
   else:
@@ -195,7 +287,7 @@ def ingest(source: str, verbose: bool = False) -> str:
           f"Local path not found or not a directory: {source}")
     print(f"Processing local directory: {repo_path}...")
     display_path = _get_contextual_display_path(repo_path)
-    tree, content = _process_directory(repo_path, display_path, verbose)
+    tree, content = _process_directory(repo_path, display_path, verbose, ignore_paths)
 
   return (
       f"Directory structure:\n{tree}\n\n"
@@ -221,13 +313,17 @@ def main():
       help="Skip printing the directory tree in the digest."
   )
   parser.add_argument(
+      "-I", "--ignore", action="append", default=[],
+      help="Path to ignore (lists the path in the tree without its contents, and excludes its files from the digest). Can be used multiple times."
+  )
+  parser.add_argument(
       "-v", "--verbose", action="store_true",
       help="Enable verbose logging."
   )
   args = parser.parse_args()
 
   try:
-    digest = ingest(args.source, verbose=args.verbose)
+    digest = ingest(args.source, verbose=args.verbose, ignore_paths=args.ignore)
     if args.no_tree:
       digest = "\n".join(digest.split("\n\n", 1)[1:])
 
